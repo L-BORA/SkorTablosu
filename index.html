@@ -143,6 +143,7 @@ input:disabled{opacity:.5}
 .pc-note{font-size:.9rem;color:#b3412e;font-weight:700}
 .pc-toggle{display:flex;align-items:center;gap:10px;font-weight:700;min-height:44px;cursor:pointer}
 .pc-toggle input{width:24px;height:24px;accent-color:#2f8267}
+.pc-toggles{display:flex;gap:22px;justify-content:center;flex-wrap:wrap}
 .pc-field{display:flex;flex-direction:column;gap:6px;width:100%;max-width:260px;font-size:.85rem;color:#6b6456}
 .pc-field input{background:#fff;color:#1b2a24;border:2px solid #cfc3a2;text-align:center;font-size:1.4rem;font-weight:800}
 .pc-score{display:flex;flex-direction:column;align-items:center;margin-top:6px}
@@ -173,6 +174,30 @@ input:disabled{opacity:.5}
 .modal[hidden]{display:none}
 .sheet{background:linear-gradient(180deg,#1b4d3d,#11352b);width:100%;height:100%;height:100dvh;overflow:auto;padding:18px 14px 24px;border-top:2px solid rgba(247,216,119,.5);overscroll-behavior:contain}
 .sheet .muted{color:#c4d3ca}
+/* Puan ekranı: kaydırma olmadan sığar */
+.sheet.fit{display:flex;flex-direction:column;overflow:hidden}
+.fit .mult{margin:0 0 8px}
+.fit .carousel{flex:1 1 0;min-height:0;width:100%;max-width:460px;align-items:stretch}
+.fit .nav{align-self:center}
+.fit .stage{display:flex;min-height:0}
+.fit .pcard{flex:1 1 auto;min-height:0;height:100%;justify-content:center;padding:14px 16px;gap:8px}
+.fit .pc-arrow{font-size:clamp(3rem,11dvh,6rem)}
+.fit .pc-name{font-size:clamp(1.4rem,5dvh,2.2rem)}
+.fit .pc-score{margin-top:0}
+.fit .pc-score b{font-size:1.8rem;line-height:1.1}
+.fit .pc-toggle{min-height:36px}
+.fit .pc-field{gap:2px;font-size:.78rem;max-width:240px}
+.fit .pc-field input{min-height:42px;font-size:1.15rem}
+@media (max-height:760px){
+  .fit .pcard{gap:6px;padding:10px 14px}
+  .fit .pc-arrow{font-size:clamp(2.2rem,8dvh,4.5rem)}
+  .fit .pc-name{font-size:clamp(1.2rem,4.5dvh,1.8rem)}
+  .fit .pc-field input{min-height:38px;font-size:1rem}
+  .fit .pc-score b{font-size:1.5rem}
+}
+.fit .dots{margin:10px 0 4px}
+.fit .swipe-hint{margin:4px 0 0}
+.fit .sticky{padding-top:10px}
 
 /* Dar ekran: okey taşları 2 üst 2 alt */
 @media (max-width:599px){
@@ -203,6 +228,7 @@ input:disabled{opacity:.5}
   .nav{min-height:110px}
   .modal{align-items:center}
   .sheet{max-width:720px;height:auto;max-height:90vh;border-radius:22px;border:2px solid rgba(247,216,119,.4);padding:24px}
+  .sheet.fit{height:min(90vh,760px);max-height:none}
 }
 </style>
 </head>
@@ -289,6 +315,10 @@ const COLORS = [
   { n: 'Siyah',   k: 5, c: '#2b2b2b', ink: '#2b2b2b' },
   { n: 'Mavi',    k: 6, c: '#2f6fc2', ink: '#2f6fc2' }
 ];
+// Renk bilgisi: "kuralsız" turda katsayı 1
+function cInfo(x) {
+  return x.plain ? { n: 'Kuralsız', k: 1, c: '#7f9a8f', ink: '#4b5a54' } : COLORS[x.color];
+}
 const POS = ['Sen', 'Sağ', 'Karşı', 'Sol']; // koltuk sırası 0,1,2,3
 const ARROW = ['↓', '→', '↑', '←'];         // koltuğun masadaki yönü
 const PLACE = ['altta', 'sağda', 'karşıda', 'solda'];
@@ -345,11 +375,12 @@ function computeRound(d) {
   const anyOpen = d.opened.some(Boolean);
   const finished = d.finisher !== null;
   const mult = (finished && !anyOpen ? 2 : 1) * (d.okey ? 2 : 1); // kimse açmadı, dışarı, çift
-  const k = COLORS[d.color].k;                                    // okey rengi (sadece açanlara)
+  const k = d.plain ? 1 : COLORS[d.color].k;      // renk kuralı yok ise katsayı 1
   const scores = [0, 1, 2, 3].map(i => {
-    if (i === d.finisher) return -200 * mult;     // eli bitiren: sabit, renkle çarpılmaz
-    if (!d.opened[i]) return 200 * mult;          // açamayan: sabit, renkle çarpılmaz
-    return (Number(d.rack[i]) || 0) * mult * k;   // açan: ıstaka toplamı × renk
+    const pen = d.ceza && d.ceza[i] ? (Number(d.penalty[i]) || 0) : 0; // ceza olduğu gibi eklenir
+    if (i === d.finisher) return -200 * mult + pen;   // eli bitiren: sabit, renkle çarpılmaz
+    if (!d.opened[i]) return 200 * mult + pen;        // açamayan: sabit, renkle çarpılmaz
+    return (Number(d.rack[i]) || 0) * mult * k + pen; // açan: ıstaka toplamı × renk
   });
   return { mult, scores };
 }
@@ -405,9 +436,9 @@ function renderBoard() {
   $('sub').textContent = (game.mode === 'pair' ? 'Eşli' : 'Tekli') + ' · ' + game.rounds.length + ' tur';
 
   if (r) {
-    const c = COLORS[r.color];
+    const c = cInfo(r);
     $('status').innerHTML = `<span class="mini" style="--c:${c.c};--ink:${c.ink}">×${c.k}<small>${c.n}</small></span>
-      <span>${game.rounds.length + 1}. tur devam ediyor · Okey: ${c.n}</span>`;
+      <span>${game.rounds.length + 1}. tur devam ediyor · ${r.plain ? 'Renk kuralı yok' : 'Okey: ' + c.n}</span>`;
   } else {
     $('status').textContent = "Yeni tur için Başla'ya bas.";
   }
@@ -441,7 +472,7 @@ function boardHTML(g) {
   h += '<div class="trow thead"><div>Tur</div>' +
        [0, 1, 2, 3].map(i => `<div><small>${POS[i]}</small>${esc(names[i])}</div>`).join('') + '</div>';
   g.rounds.forEach((r, idx) => {
-    h += `<div class="trow"><div>${idx + 1}<small>${COLORS[r.color].n}${r.mult > 1 ? ' ×' + r.mult : ''}</small></div>` +
+    h += `<div class="trow"><div>${idx + 1}<small>${cInfo(r).n}${r.mult > 1 ? ' ×' + r.mult : ''}</small></div>` +
          r.scores.map(s => `<div class="${s < 0 ? 'neg' : ''}">${s}</div>`).join('') + '</div>';
   });
   h += '<div class="trow total"><div>Toplam</div>' +
@@ -516,10 +547,12 @@ $('boardActions').addEventListener('click', e => {
 // ---- Modal yönetimi ----
 function go(fn) {
   $('modal').hidden = false;
+  $('sheet').classList.remove('fit');
   stack.push(fn);
   fn();
 }
 function back() {
+  $('sheet').classList.remove('fit');
   stack.pop();
   const prev = stack[stack.length - 1];
   if (prev) prev();
@@ -532,7 +565,7 @@ function closeModal() {
   editIdx = null;
   stack = [];
 }
-const bar = title => `<div class="bar"><button class="ghost" data-back>← Geri</button><h2>${title}</h2></div>`;
+const bar = (title, extra = '') => `<div class="bar"><button class="ghost" data-back>← Geri</button><h2>${title}</h2>${extra}</div>`;
 
 // Okey rengi (başlangıç ya da değiştirme)
 function openStart() { stack = []; go(renderColor); }
@@ -549,7 +582,7 @@ function renderChangeInfo() {
     </div>`;
 }
 function renderColor() {
-  $('sheet').innerHTML = bar('Okey rengi hangisi?') + `
+  $('sheet').innerHTML = bar('Okey rengi hangisi?', '<button class="ghost" data-plain>Kuralı kullanmadan devam et</button>') + `
     <p class="muted">Puanlar tur sonunda bu renge göre çarpılır.</p>
     <div class="tiles grp">
       ${COLORS.map((c, i) => `
@@ -642,7 +675,7 @@ function renderEditList() {
     <div class="plist grp">
       ${game.rounds.map((r, i) => `
         <button class="prow-btn" data-edit="${i}">
-          <span>${i + 1}. tur<small>${COLORS[r.color].n}${r.mult > 1 ? ' ×' + r.mult : ''}</small></span>
+          <span>${i + 1}. tur<small>${cInfo(r).n}${r.mult > 1 ? ' ×' + r.mult : ''}</small></span>
           <span class="st">${r.scores.join(' · ')}</span>
         </button>`).join('')}
     </div>`;
@@ -654,11 +687,14 @@ function startEdit(i) {
   editIdx = i;
   draft = {
     color: r.color,
+    plain: !!r.plain,
     finisher: r.finisher,
     how: r.how || null,
     okey: !!r.how && r.how !== 'normal',
     opened: hasDetail ? r.opened.slice() : [false, false, false, false],
     rack: hasDetail ? r.rack.slice() : ['', '', '', ''],
+    ceza: hasDetail && r.ceza ? r.ceza.slice() : [false, false, false, false],
+    penalty: hasDetail && r.penalty ? r.penalty.map(v => String(v)) : ['', '', '', ''],
     visited: [hasDetail, hasDetail, hasDetail, hasDetail],
     sel: 0
   };
@@ -672,6 +708,9 @@ function openFinisher() {
   editIdx = null;
   draft = {
     color: game.inRound.color,
+    plain: !!game.inRound.plain,
+    ceza: [false, false, false, false],
+    penalty: ['', '', '', ''],
     finisher: null,
     how: null,
     okey: false,
@@ -707,6 +746,7 @@ function renderHow() {
 function playerValid(i) {
   const d = draft;
   if (!d.visited[i]) return false;
+  if (d.ceza[i] && (d.penalty[i] === '' || isNaN(Number(d.penalty[i])))) return false;
   if (i === d.finisher) return true;
   if (!d.opened[i]) return true;
   const v = d.rack[i];
@@ -715,6 +755,7 @@ function playerValid(i) {
 
 // Puan ekranı: ortada tek oyuncu kartı, ok ve kaydırma ile geçiş
 function renderScore() {
+  $('sheet').classList.add('fit');
   $('sheet').innerHTML = bar(editIdx !== null ? `${editIdx + 1}. turu düzenle` : 'Tur puanları') + `
     <p class="muted mult" id="multLine"></p>
     <div class="carousel">
@@ -742,10 +783,17 @@ function cardHTML() {
       <div class="pc-arrow">${ARROW[i]}</div>
       <div class="pc-name">${esc(game.names[i])}</div>
       ${d.finisher === i ? '<div class="pc-note">Eli bitirdiği için −200</div>' : ''}
-      <label class="pc-toggle"><input type="checkbox" data-open="${i}" ${d.opened[i] ? 'checked' : ''}><span>Per açtı</span></label>
+      <div class="pc-toggles">
+        <label class="pc-toggle"><input type="checkbox" data-open="${i}" ${d.opened[i] ? 'checked' : ''}><span>Per açtı</span></label>
+        <label class="pc-toggle"><input type="checkbox" data-ceza="${i}" ${d.ceza[i] ? 'checked' : ''}><span>Ceza</span></label>
+      </div>
       ${d.opened[i] && d.finisher !== i ? `
         <label class="pc-field"><span>Istakada kalan taşların toplamı</span>
           <input type="number" inputmode="numeric" min="0" max="999" placeholder="0" data-rack value="${esc(d.rack[i])}">
+        </label>` : ''}
+      ${d.ceza[i] ? `
+        <label class="pc-field"><span>Ceza puanı (skora eklenir)</span>
+          <input type="number" inputmode="numeric" placeholder="0" data-penalty value="${esc(d.penalty[i])}">
         </label>` : ''}
       <div class="pc-score"><span>Bu tur</span><b id="pcScore" class="${ok && sc < 0 ? 'neg' : ''}">${sc}</b></div>
     </div>`;
@@ -796,7 +844,9 @@ function updateScoreUI() {
     d.finisher !== null && !anyOpen && 'kimse açmadı ×2',
     d.okey && (d.how === 'cift' ? 'çift ×2' : 'dışarı ×2')
   ].filter(Boolean).join(' · ');
-  $('multLine').textContent = `Çarpan ×${r.mult}${notes ? ' (' + notes + ')' : ''} · Açanın ıstakası ${COLORS[d.color].n} ×${COLORS[d.color].k}`;
+  const c = cInfo(d);
+  const kural = d.plain ? 'Renk kuralı yok' : `Açanın ıstakası ${c.n} ×${c.k}`;
+  $('multLine').textContent = `Çarpan ×${r.mult}${notes ? ' (' + notes + ')' : ''} · ${kural}`;
 
   const ps = $('pcScore');
   if (ps) {
@@ -814,11 +864,14 @@ function saveRound() {
   const r = computeRound(draft);
   const round = {
     color: draft.color,
+    plain: !!draft.plain,
     finisher: draft.finisher,
     how: draft.how,
     okey: draft.okey,
     opened: draft.opened.slice(),
     rack: draft.rack.slice(),
+    ceza: draft.ceza.slice(),
+    penalty: draft.penalty.map(v => Number(v) || 0),
     mult: r.mult,
     scores: r.scores
   };
@@ -841,9 +894,16 @@ $('sheet').addEventListener('click', e => {
   if (t.closest('#resultHome')) { closeModal(); render(); return; }
   if (t.closest('#finishYes')) { finishTable(); return; }
 
+  if (t.closest('[data-plain]')) {
+    game.inRound = { color: 0, plain: true };
+    saveGame();
+    closeModal();
+    render();
+    return;
+  }
   const color = t.closest('[data-color]');
   if (color) {
-    game.inRound = { color: Number(color.dataset.color) };
+    game.inRound = { color: Number(color.dataset.color), plain: false };
     saveGame();
     closeModal();
     render();
@@ -898,10 +958,19 @@ $('sheet').addEventListener('input', e => {
     draft.rack[draft.sel] = e.target.value;
     updateScoreUI();
   }
+  if (draft && e.target.matches('[data-penalty]')) {
+    draft.penalty[draft.sel] = e.target.value;
+    updateScoreUI();
+  }
 });
 $('sheet').addEventListener('change', e => {
   if (draft && e.target.matches('[data-open]')) {
     draft.opened[draft.sel] = e.target.checked;
+    refreshCarousel(0);
+  }
+  if (draft && e.target.matches('[data-ceza]')) {
+    draft.ceza[draft.sel] = e.target.checked;
+    if (!e.target.checked) draft.penalty[draft.sel] = '';
     refreshCarousel(0);
   }
 });
